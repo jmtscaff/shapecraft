@@ -1820,6 +1820,22 @@ mod world_axis_tests {
         assert_eq!(ws.hover_axis, None);
     }
 
+    /// The lit axis is drawn as two halves from the origin: as one line from far behind the model to behind the camera,
+    /// Z didn't show at all.
+    #[test]
+    fn the_lit_axis_is_drawn_out_from_the_origin() {
+        let mut ws = with_block([5.0, 5.0], [15.0, 15.0], ToolKind::RotateAxis);
+        let before = ws.overlays().len();
+        hover(&mut ws, DVec3::Z * -20.0);
+        let lit: Vec<(DVec3, DVec3)> = ws.overlays()[before..]
+            .iter()
+            .filter_map(|o| if let shapecraft_render::Overlay::Line { a, b, .. } = o { Some((*a, *b)) } else { None })
+            .collect();
+        assert_eq!(lit.len(), 2, "{lit:?}");
+        assert!(lit.iter().all(|(a, b)| *a == DVec3::ZERO && b.z.abs() > 100.0), "{lit:?}");
+        assert!(lit[0].1.z * lit[1].1.z < 0.0, "both ways: {lit:?}");
+    }
+
     /// The reference doesn't take world axes in Circular Pattern.
     #[test]
     fn circular_pattern_still_ignores_world_axes() {
