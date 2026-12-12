@@ -205,11 +205,11 @@ pub(super) fn right_popover(ws: &mut Workspace, ui: &mut Ui, pop: RightPop, at: 
                 Row::Slider { left: "Orthographic", right: "Perspective", value: &fov, min: 0.0, max: 90.0 },
                 Row::Tip("Tip: 0° gives an orthographic view"),
                 Row::Separator,
-                Row::Switch { label: "Show Grid", on: ws.view_opts.grid },
-                Row::Switch { label: "Show World Axes", on: ws.view_opts.axes },
+                Row::Switch { label: "Show Grid", on: ws.settings.show_grid },
+                Row::Switch { label: "Show World Axes", on: ws.settings.show_axes },
                 // The pinned measurements' switch, under its own rule.
                 Row::Separator,
-                Row::Switch { label: "Show Pinned Measurements", on: ws.view_opts.pinned },
+                Row::Switch { label: "Show Pinned Measurements", on: ws.settings.show_pinned },
             ];
             let (c, r) = crate::workspace::popover::show(ui, "pop-view", top_right, bounds, &rows);
             match c {
@@ -220,9 +220,9 @@ pub(super) fn right_popover(ws: &mut Workspace, ui: &mut Ui, pop: RightPop, at: 
                     let s = ws.settings.clone();
                     s.apply_view(&mut ws.camera);
                 }
-                Some((5, _)) => ws.view_opts.grid = !ws.view_opts.grid,
-                Some((6, _)) => ws.view_opts.axes = !ws.view_opts.axes,
-                Some((8, _)) => ws.view_opts.pinned = !ws.view_opts.pinned,
+                Some((5, _)) => ws.settings.show_grid = !ws.settings.show_grid,
+                Some((6, _)) => ws.settings.show_axes = !ws.settings.show_axes,
+                Some((8, _)) => ws.settings.show_pinned = !ws.settings.show_pinned,
                 _ => {}
             }
             (c, r)
@@ -271,9 +271,9 @@ pub(super) fn right_popover(ws: &mut Workspace, ui: &mut Ui, pop: RightPop, at: 
                 Row::Tip("Saves the camera view with the project"),
                 Row::Separator,
                 Row::Header("Grid Position"),
-                Row::Choice { label: "XY Plane", checked: ws.view_opts.grid && ws.grid_plane == 0, enabled: true },
-                Row::Choice { label: "YZ Plane", checked: ws.view_opts.grid && ws.grid_plane == 1, enabled: true },
-                Row::Choice { label: "ZX Plane", checked: ws.view_opts.grid && ws.grid_plane == 2, enabled: true },
+                Row::Choice { label: "XY Plane", checked: ws.settings.show_grid && ws.grid_plane == 0, enabled: true },
+                Row::Choice { label: "YZ Plane", checked: ws.settings.show_grid && ws.grid_plane == 1, enabled: true },
+                Row::Choice { label: "ZX Plane", checked: ws.settings.show_grid && ws.grid_plane == 2, enabled: true },
             ]);
             let (c, r) = crate::workspace::popover::show(ui, "pop-view", top_right, bounds, &rows);
             // The row under the pointer, for a name field laid over it.
@@ -306,7 +306,7 @@ pub(super) fn right_popover(ws: &mut Workspace, ui: &mut Ui, pop: RightPop, at: 
                 Some((i, _)) if let Some(slot) = slot_of(i) => ws.go_to_saved_view(slot),
                 Some((i, _)) if (grid..grid + 3).contains(&i) => {
                     ws.grid_plane = i - grid;
-                    ws.view_opts.grid = true;
+                    ws.settings.show_grid = true;
                 }
                 _ => {}
             }

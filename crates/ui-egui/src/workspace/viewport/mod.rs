@@ -187,7 +187,7 @@ impl Workspace {
                 }
                 _ => None,
             })
-            .or((self.view_opts.grid && !self.printing && !matches!(self.tool, Tool::PickPlane { .. })).then(|| {
+            .or((self.settings.show_grid && !self.printing && !matches!(self.tool, Tool::PickPlane { .. })).then(|| {
                 [SketchPlane::XY, SketchPlane::YZ, SketchPlane { origin: DVec3::ZERO, x: DVec3::Z, y: DVec3::X }][self.grid_plane.min(2)]
             }));
         // Going into a sketch the grid fades up as the camera turns to it, and fades away leaving it.
@@ -260,7 +260,7 @@ impl Workspace {
                 c
             },
             // On the printer's plate the build volume stands in for the axes.
-            show_axes: self.view_opts.axes && !self.printing,
+            show_axes: self.settings.show_axes && !self.printing,
             show_edges: self.view_opts.edges,
             // A History step under the pointer: the model goes see-through, its hidden edges showing, so what the
             // step made shows wherever it is (#118).

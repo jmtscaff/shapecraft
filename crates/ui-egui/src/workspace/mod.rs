@@ -141,17 +141,14 @@ impl Default for SnapOptions {
     }
 }
 
-/// Viewport display options (the reference's defaults: axes and edges on).
+/// Viewport display options that start over with each project (the reference's defaults: edges on). The grid, the
+/// axes and the pinned measurements are in [`crate::settings::Settings`], kept for every project.
 #[derive(Clone, Copy, Debug)]
 pub struct ViewOptions {
-    pub grid: bool,
-    pub axes: bool,
     pub edges: bool,
     pub hidden_edges: bool,
     /// Pictures placed in the scene (the Display Modes popover's Show Decals).
     pub decals: bool,
-    /// View ▸ Show Pinned Measurements.
-    pub pinned: bool,
     /// View ▸ Show Sketches: off (the default) hides sketches in the Visualized look only; while
     /// modeling a sketch shows by its own eye either way.
     pub sketches: bool,
@@ -164,18 +161,7 @@ pub struct ViewOptions {
 
 impl Default for ViewOptions {
     fn default() -> Self {
-        Self {
-            grid: false,
-            axes: true,
-            edges: true,
-            hidden_edges: false,
-            decals: true,
-            pinned: true,
-            sketches: false,
-            combs: false,
-            comb_scale: 1.0,
-            comb_density: 1.0,
-        }
+        Self { edges: true, hidden_edges: false, decals: true, sketches: false, combs: false, comb_scale: 1.0, comb_density: 1.0 }
     }
 }
 
@@ -728,13 +714,13 @@ impl Workspace {
         let on = [
             (M::Ui(UiAction::ToggleHistory), self.show_history),
             (M::Ui(UiAction::ToggleItems), self.show_items),
-            (M::Ui(UiAction::ToggleGrid), o.grid),
-            (M::Ui(UiAction::ToggleAxes), o.axes),
+            (M::Ui(UiAction::ToggleGrid), self.settings.show_grid),
+            (M::Ui(UiAction::ToggleAxes), self.settings.show_axes),
             (M::Ui(UiAction::ToggleEdges), o.edges),
             (M::Ui(UiAction::ToggleSketches), o.sketches),
             (M::Ui(UiAction::ToggleHiddenEdges), o.hidden_edges),
             (M::Ui(UiAction::ToggleDecals), o.decals),
-            (M::Ui(UiAction::TogglePinned), o.pinned),
+            (M::Ui(UiAction::TogglePinned), self.settings.show_pinned),
             (M::Display(self.display), true),
             (M::Ui(UiAction::Units(units)), true),
             (M::Ui(UiAction::FeetArchitectural(self.feet_architectural)), true),

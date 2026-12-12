@@ -454,7 +454,7 @@ fn measured_row(p: &egui::Painter, r: Rect, y: f32, m: &Measured) {
 
 /// Pinned measurements in the view: a dot on the model, a leader, the value in a dark box (as observed).
 pub fn pinned_labels(ws: &Workspace, ui: &Ui) {
-    if !ws.view_opts.pinned {
+    if !ws.settings.show_pinned {
         return;
     }
     let p = ui.painter_at(ws.view_rect);

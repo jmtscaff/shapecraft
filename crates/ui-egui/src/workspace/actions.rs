@@ -91,8 +91,8 @@ impl Workspace {
             UiAction::CalibrateActualSize => self.calibrate_actual_size(false),
             UiAction::RotateView(i) => self.rotate_view(i % 4, i >= 4),
             UiAction::GridPosition(i) => self.grid_plane = (i as usize).min(2),
-            UiAction::ToggleGrid => self.view_opts.grid = !self.view_opts.grid,
-            UiAction::ToggleAxes => self.view_opts.axes = !self.view_opts.axes,
+            UiAction::ToggleGrid => self.settings.show_grid = !self.settings.show_grid,
+            UiAction::ToggleAxes => self.settings.show_axes = !self.settings.show_axes,
             UiAction::ToggleEdges => self.view_opts.edges = !self.view_opts.edges,
             UiAction::ToggleHiddenEdges => self.view_opts.hidden_edges = !self.view_opts.hidden_edges,
             UiAction::ToggleDecals => self.view_opts.decals = !self.view_opts.decals,
@@ -259,7 +259,7 @@ impl Workspace {
                 self.measuring = !self.measuring;
                 self.measure_points.clear();
             }
-            UiAction::TogglePinned => self.view_opts.pinned = !self.view_opts.pinned,
+            UiAction::TogglePinned => self.settings.show_pinned = !self.settings.show_pinned,
             UiAction::SelectThrough => {
                 // From the menu: under the pointer, else the middle of the view.
                 let at = self.cursor.unwrap_or_else(|| self.viewport_rect.center());
@@ -745,5 +745,48 @@ impl Workspace {
         if n > 0 {
             self.toast(if n == 1 { "Pasted in place: 1 item".to_string() } else { format!("Pasted in place: {n} items") });
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod view_switches {
+    use super::*;
+    use crate::settings::Settings;
+
+    fn workspace(settings: Settings) -> Workspace {
+        let kernel = std::sync::Arc::new(shapecraft_kernel_occt::OcctKernel::new());
+        Workspace::new(shapecraft_engine::Session::new(kernel, "View"), settings)
+    }
+
+    fn switches(s: &Settings) -> (bool, bool, bool) {
+        (s.show_grid, s.show_axes, s.show_pinned)
+    }
+
+    /// Show Grid, World Axes and Pinned Measurements carry over to the next project and the next start.
+    #[test]
+    fn grid_axes_and_pinned_are_remembered() {
+        let mut ws = workspace(Settings::default());
+        assert_eq!(switches(&ws.settings), (false, true, true), "a first run");
+        for a in [UiAction::ToggleGrid, UiAction::ToggleAxes, UiAction::TogglePinned] {
+            ws.ui_action(a);
+        }
+        assert_eq!(switches(&ws.settings), (true, false, false));
+        let dir = std::env::temp_dir().join(format!("shapecraft-view-switches-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        ws.settings.save(&path).unwrap();
+        let next = workspace(Settings::load(&path));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(switches(&next.settings), (true, false, false));
+    }
+
+    /// Show Hidden Edges starts off in every project.
+    #[test]
+    fn hidden_edges_are_not_remembered() {
+        let mut ws = workspace(Settings::default());
+        ws.ui_action(UiAction::ToggleHiddenEdges);
+        assert!(ws.view_opts.hidden_edges);
+        assert_eq!(ws.settings, Settings::default());
+        assert!(!workspace(ws.settings.clone()).view_opts.hidden_edges);
     }
 }
