@@ -1385,11 +1385,11 @@ impl CircularPatternTool {
     }
 }
 
-/// Rotate Around Axis: the bodies, the edge or round face they turn around, and the angle.
+/// Rotate Around Axis: the bodies, the edge, round face or axis they turn around, and the angle.
 #[derive(Clone, Debug)]
 pub struct RotateAxisTool {
     pub items: Vec<ItemId>,
-    pub about: Option<Pick>,
+    pub about: Option<AxisPick>,
     pub angle: f64,
     /// The items' middle: the handle sits there, as observed (340).
     pub center: DVec3,
@@ -1485,16 +1485,14 @@ impl RotateAxisTool {
                 _ => None,
             };
             let Some((o, d)) = at else { return false };
-            self.about = Some(p);
+            self.about = Some(AxisPick::Topo(p));
             self.axis = Some((o, d.normalize_or(DVec3::Z)));
             self.angle = 0.0;
             return true;
         }
         if let Pick::Axis { axis } = p {
             let Some(a) = s.doc.axis(axis) else { return false };
-            self.about = Some(p);
-            self.axis = Some((a.origin, a.dir.normalize_or(DVec3::Z)));
-            self.angle = 0.0;
+            self.take_axis(s, AxisPick::Topo(p), a.origin, a.dir);
             return true;
         }
         let sub = match p {
@@ -1510,10 +1508,26 @@ impl RotateAxisTool {
             return false;
         }
         let Some(a) = s.kernel.axis_of(&b.shape, sub).ok().flatten() else { return false };
-        self.about = Some(p);
-        self.axis = Some((a.origin, a.dir.normalize_or(DVec3::Z)));
-        self.angle = 0.0;
+        self.take_axis(s, AxisPick::Topo(p), a.origin, a.dir);
         true
+    }
+
+    /// Takes a world axis, by its place in [`AXES`].
+    pub fn set_world_axis(&mut self, s: &Session, i: usize) {
+        self.take_axis(s, AxisPick::World(i), DVec3::ZERO, AXES[i]);
+    }
+
+    fn take_axis(&mut self, s: &Session, about: AxisPick, origin: DVec3, dir: DVec3) {
+        let d = dir.normalize_or(DVec3::Z);
+        self.about = Some(about);
+        self.axis = Some((origin, d));
+        self.angle = 0.0;
+        // Items whose middle lies on the axis: the handle goes out beside them, or there'd be no arm to swing it on.
+        if self.foot().is_some_and(|f| f.distance(self.center) < 1e-6) {
+            let size =
+                selected_items_bounds(s).or_else(|| setup::selected_planes_bounds(s)).map_or(20.0, |(_, min, max)| min.distance(max));
+            self.center += d.any_orthonormal_vector() * (size / 2.0);
+        }
     }
 
     /// The point on the axis nearest the handle (where the dashed radius starts).
@@ -1542,9 +1556,15 @@ impl RotateAxisTool {
             let (o, d) = self.axis?;
             return Some(("rotate", json!({ "origin": [o.x, o.y, o.z], "axis": [d.x, d.y, d.z], "angle": angle, "copy": self.copy })));
         }
-        let about = AxisPick::Topo(self.about?).json();
         let items: Vec<u64> = self.items.iter().map(|i| i.0).collect();
-        let mut v = json!({ "items": items, "about": about, "angle": angle, "copy": self.copy });
+        let mut v = json!({ "items": items, "angle": angle, "copy": self.copy });
+        match self.about? {
+            AxisPick::World(i) => {
+                v["origin"] = json!([0, 0, 0]);
+                v["axis"] = json!(AXES[i].to_array());
+            }
+            about => v["about"] = about.json(),
+        }
         if self.copy && self.unlinked {
             v["linked"] = json!(false);
         }
@@ -1798,7 +1818,7 @@ impl Tool {
                 ("Rotate Around Axis", "Click more curves to turn, then a sketch point to turn them around")
             }
             Tool::RotateAxis(t) if t.about.is_none() => {
-                ("Rotate Around Axis", "Click a straight or round edge, or a round face, to turn around")
+                ("Rotate Around Axis", "Click a straight or round edge, a round face or an axis to turn around")
             }
             Tool::RotateAxis(_) => ("Rotate Around Axis", "Drag the handle around the axis, or type an angle"),
             Tool::CircularPattern(t) if t.about.is_none() => (

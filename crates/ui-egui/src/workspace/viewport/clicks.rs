@@ -1340,7 +1340,11 @@ impl Workspace {
                     self.tool = Tool::RotateAxis(t);
                     return;
                 }
-                if t.about.is_none()
+                if let Some(crate::workspace::tools::AxisPick::World(i)) = self.axis_under(c) {
+                    t.set_world_axis(&self.session, i);
+                    self.tool = Tool::RotateAxis(t);
+                    self.preview = None;
+                } else if t.about.is_none()
                     && let Some(p) = point.or_else(|| self.pick_at(c).map(|(p, _)| p))
                     && t.set_axis(&self.session, p)
                 {
@@ -1822,5 +1826,56 @@ mod world_axis_tests {
         let mut ws = with_block([5.0, 5.0], [15.0, 15.0], ToolKind::CircularPattern);
         click(&mut ws, DVec3::Z * -20.0);
         assert!(matches!(&ws.tool, Tool::CircularPattern(t) if t.about.is_none()), "{:?}", ws.tool);
+    }
+
+    /// A body turns around a clicked world axis, and the first axis stays.
+    #[test]
+    fn a_body_turns_around_a_clicked_world_axis() {
+        for (i, want) in [(0, [10.0, -10.0, -5.0]), (1, [-10.0, 10.0, -5.0]), (2, [-10.0, -10.0, 5.0])] {
+            let mut ws = with_block([5.0, 5.0], [15.0, 15.0], ToolKind::RotateAxis);
+            hover(&mut ws, AXES[i] * -20.0);
+            assert_eq!(ws.hover_axis, Some(i));
+            click(&mut ws, AXES[i] * -20.0);
+            click(&mut ws, AXES[(i + 1) % 3] * -20.0);
+            let Tool::RotateAxis(t) = &mut ws.tool else { panic!("{:?}", ws.tool) };
+            assert_eq!(t.about, Some(AxisPick::World(i)));
+            t.angle = 180.0;
+            ws.commit_tool();
+            let b = ws.session.kernel.bounds(&ws.session.doc.bodies[0].shape).unwrap();
+            assert!(((b.min + b.max) / 2.0 - DVec3::from(want)).length() < 1e-3, "axis {i}: {b:?}");
+        }
+    }
+
+    /// A part centered on the axis still has a handle to drag, clear of the part; its flat top doesn't hide the axis.
+    #[test]
+    fn a_body_on_the_axis_has_a_handle_beside_it() {
+        let mut ws = with_block([-5.0, -5.0], [5.0, 5.0], ToolKind::RotateAxis);
+        click(&mut ws, DVec3::Z * 10.0);
+        let Tool::RotateAxis(t) = &ws.tool else { panic!("{:?}", ws.tool) };
+        assert_eq!(t.about, Some(AxisPick::World(2)));
+        assert!((t.center - t.foot().unwrap()).length() > 5.0, "{:?}", t.center);
+    }
+
+    /// An edge lying on a world axis is the one picked.
+    #[test]
+    fn an_edge_wins_over_the_world_axis_under_it() {
+        let mut ws = with_block([0.0, 0.0], [10.0, 10.0], ToolKind::RotateAxis);
+        click(&mut ws, DVec3::Z * 5.0);
+        let Tool::RotateAxis(t) = &ws.tool else { panic!("{:?}", ws.tool) };
+        assert!(matches!(t.about, Some(AxisPick::Topo(Pick::Edge { .. }))), "{:?}", t.about);
+    }
+
+    /// Sketch curves turn around a sketch point only.
+    #[test]
+    fn sketch_curves_leave_the_world_axis() {
+        let mut ws = ready(&[("sketch", json!({ "plane": "xy" })), ("circle", json!({ "center": [10, 10], "radius": 3 }))]);
+        let sketch = ws.session.doc.sketches[0].id;
+        ws.session.active_sketch = Some(sketch);
+        ws.session.selection = vec![Pick::SketchEntity { sketch, entity: 0 }];
+        ws.start_tool(ToolKind::RotateAxis);
+        hover(&mut ws, DVec3::X * -20.0);
+        assert_eq!(ws.hover_axis, None);
+        click(&mut ws, DVec3::X * -20.0);
+        assert!(matches!(&ws.tool, Tool::RotateAxis(t) if t.about.is_none()), "{:?}", ws.tool);
     }
 }

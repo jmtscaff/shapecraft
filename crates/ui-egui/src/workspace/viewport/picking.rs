@@ -183,10 +183,16 @@ impl Workspace {
     /// The axis a click at `cursor` gives the running tool, if it takes one: what it picks on the model or in its sketch,
     /// else the world axis there.
     pub(super) fn axis_under(&self, cursor: Pos2) -> Option<AxisPick> {
-        let Tool::Revolve(t) = &self.tool else { return None };
+        let sketch = match &self.tool {
+            Tool::Revolve(t) => t.sketch(),
+            // The first axis stays, and sketch curves only turn around a sketch point.
+            Tool::RotateAxis(t) if t.about.is_none() && !t.items.is_empty() => None,
+            _ => return None,
+        };
+        let usable = |i: &usize| !matches!(&self.tool, Tool::Revolve(t) if !t.spins_around(&self.session, *i));
         self.pick_at(cursor)
-            .and_then(|(p, _)| AxisPick::from_click(&self.session, p, t.sketch()))
-            .or_else(|| self.world_axis_under(cursor).filter(|i| t.spins_around(&self.session, *i)).map(AxisPick::World))
+            .and_then(|(p, _)| AxisPick::from_click(&self.session, p, sketch))
+            .or_else(|| self.world_axis_under(cursor).filter(usable).map(AxisPick::World))
     }
 
     /// Sketch Mirror across an origin axis under the cursor: the plane through it that stands square to the picked
