@@ -1214,6 +1214,15 @@ impl AxisPick {
     }
 }
 
+/// A picked straight sketch line in world space: a point on it and the way it runs.
+pub(crate) fn sketch_line(s: &Session, p: Pick) -> Option<(DVec3, DVec3)> {
+    let Pick::SketchEntity { sketch, entity } = p else { return None };
+    let sk = s.doc.sketch(sketch)?;
+    let shapecraft_doc::SketchEntity::Line { a, b } = sk.entities.get(entity as usize)? else { return None };
+    let (a, b) = (sk.plane.to_world(*a), sk.plane.to_world(*b));
+    Some((a, (b - a).try_normalize()?))
+}
+
 /// Circular pattern: bodies (or the selected sketch curves), the axis, how many in all, over what angle.
 #[derive(Clone, Debug)]
 pub struct CircularPatternTool {
@@ -1495,6 +1504,10 @@ impl RotateAxisTool {
             self.take_axis(s, AxisPick::Topo(p), a.origin, a.dir);
             return true;
         }
+        if let Some((o, d)) = sketch_line(s, p) {
+            self.take_axis(s, AxisPick::Topo(p), o, d);
+            return true;
+        }
         let sub = match p {
             Pick::Edge { edge, .. } => shapecraft_kernel::SubShape::Edge(edge),
             Pick::Face { face, .. } => shapecraft_kernel::SubShape::Face(face),
@@ -1559,9 +1572,11 @@ impl RotateAxisTool {
         let items: Vec<u64> = self.items.iter().map(|i| i.0).collect();
         let mut v = json!({ "items": items, "angle": angle, "copy": self.copy });
         match self.about? {
-            AxisPick::World(i) => {
-                v["origin"] = json!([0, 0, 0]);
-                v["axis"] = json!(AXES[i].to_array());
+            // A world axis, or a sketch line as it lies now.
+            AxisPick::World(_) | AxisPick::Topo(Pick::SketchEntity { .. }) => {
+                let (o, d) = self.axis?;
+                v["origin"] = json!(o.to_array());
+                v["axis"] = json!(d.to_array());
             }
             about => v["about"] = about.json(),
         }

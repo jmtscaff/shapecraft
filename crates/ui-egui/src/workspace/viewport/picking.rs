@@ -7,7 +7,7 @@ use shapecraft_doc::{ItemId, Pick, SketchEntity, SketchPlane};
 use shapecraft_render::{PickContext, PlaneTile, pick};
 
 use crate::workspace::Workspace;
-use crate::workspace::tools::{AXES, AxisPick, Tool};
+use crate::workspace::tools::{AXES, AxisPick, Tool, sketch_line};
 
 impl Workspace {
     /// Two picked lines of the open sketch that meet at a corner, in the order picked (s15-006).
@@ -195,8 +195,11 @@ impl Workspace {
             _ => return None,
         };
         let usable = |i| !matches!(&self.tool, Tool::Revolve(t) if !t.spins_around(&self.session, i));
+        // Bodies turn around a line of any shown sketch.
+        let turns = matches!(self.tool, Tool::RotateAxis(_));
+        let line = |p| (turns && sketch_line(&self.session, p).is_some()).then_some(AxisPick::Topo(p));
         self.pick_at(cursor)
-            .and_then(|(p, _)| AxisPick::from_click(&self.session, p, sketch))
+            .and_then(|(p, _)| line(p).or_else(|| AxisPick::from_click(&self.session, p, sketch)))
             .or_else(|| self.world_axis_among(cursor, usable).map(AxisPick::World))
     }
 

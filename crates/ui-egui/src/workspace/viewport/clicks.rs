@@ -520,6 +520,10 @@ impl Workspace {
         if self.session.active_sketch.is_some() || self.visualizing || self.drawings.is_some() {
             return false;
         }
+        // Rotate Around Axis: the first click picked the body, so the second one isn't a click on the axis.
+        if matches!(&self.tool, Tool::RotateAxis(t) if t.about.is_none() && !t.items.is_empty()) {
+            return true;
+        }
         // Only over what the first click started (a predicted tool waiting for a drag), never a tool in use.
         let fresh = matches!(self.tool, Tool::Idle | Tool::OffsetFace(_) | Tool::Fillet(_) | Tool::Move(_) | Tool::Extrude(_));
         if !fresh || self.live_step == Some(self.session.revision) {
@@ -1908,5 +1912,59 @@ mod world_axis_tests {
         assert_eq!(ws.hover_axis, None);
         click(&mut ws, DVec3::X * -20.0);
         assert!(matches!(&ws.tool, Tool::RotateAxis(t) if t.about.is_none()), "{:?}", ws.tool);
+    }
+
+    /// With the tool waiting, a click on any face picks the whole body it turns. A double-click does the same: its second
+    /// click isn't one on the axis, not even on a round side, which could be.
+    #[test]
+    fn a_click_or_a_double_click_picks_the_whole_body_to_turn() {
+        for (shape, at) in [("rectangle", DVec3::new(10.0, 5.0, 5.0)), ("circle", DVec3::new(10.0, 5.0, 5.0))] {
+            let params = match shape {
+                "circle" => json!({ "center": [10, 10], "radius": 5 }),
+                _ => json!({ "corner": [5, 5], "opposite": [15, 15] }),
+            };
+            let mut ws = ready(&[
+                ("sketch", json!({ "plane": "xy" })),
+                (shape, params),
+                ("extrude", json!({ "sketch": 1, "region": 0, "distance": 10 })),
+                ("deselect_all", json!({})),
+            ]);
+            let body = ws.session.doc.bodies[0].id;
+            ws.start_tool(ToolKind::RotateAxis);
+            let c = ws.to_screen(at).unwrap();
+            assert!(matches!(ws.pick_at(c), Some((Pick::Face { .. }, _))), "{shape}: {:?}", ws.pick_at(c));
+            click(&mut ws, at);
+            assert_eq!(ws.session.selection, vec![Pick::Body { body }], "{shape}");
+            assert!(ws.double_click(c), "{shape}: the second click is taken");
+            assert_eq!(ws.session.selection, vec![Pick::Body { body }], "{shape}");
+            assert!(matches!(&ws.tool, Tool::RotateAxis(t) if t.items == [body] && t.about.is_none()), "{shape}: {:?}", ws.tool);
+        }
+    }
+
+    /// A line of a shown sketch is an axis to turn around, and wins over the world axis it lies on.
+    #[test]
+    fn a_body_turns_around_a_clicked_sketch_line() {
+        for (x, want) in [(0.0, [-10.0, -10.0, 5.0]), (20.0, [30.0, -10.0, 5.0])] {
+            let mut ws = ready(&[
+                ("sketch", json!({ "plane": "xy" })),
+                ("rectangle", json!({ "corner": [5, 5], "opposite": [15, 15] })),
+                ("extrude", json!({ "sketch": 1, "region": 0, "distance": 10 })),
+                ("sketch", json!({ "plane": "xz" })),
+                ("line", json!({ "a": [x, 0], "b": [x, 10] })),
+            ]);
+            ws.session.selection = vec![Pick::Body { body: ws.session.doc.bodies[0].id }];
+            ws.start_tool(ToolKind::RotateAxis);
+            let on_line = DVec3::new(x, 0.0, 5.0);
+            hover(&mut ws, on_line);
+            assert_eq!(ws.hover_axis, None);
+            assert!(matches!(ws.hover, Some(Pick::SketchEntity { .. })), "{:?}", ws.hover);
+            click(&mut ws, on_line);
+            let Tool::RotateAxis(t) = &mut ws.tool else { panic!("{:?}", ws.tool) };
+            assert!(matches!(t.about, Some(AxisPick::Topo(Pick::SketchEntity { .. }))), "{:?}", t.about);
+            t.angle = 180.0;
+            ws.commit_tool();
+            let b = ws.session.kernel.bounds(&ws.session.doc.bodies[0].shape).unwrap();
+            assert!(((b.min + b.max) / 2.0 - DVec3::from(want)).length() < 1e-3, "x {x}: {b:?}");
+        }
     }
 }
