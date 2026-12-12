@@ -90,7 +90,10 @@ impl Workspace {
             UiAction::ActualSize => self.actual_size(),
             UiAction::CalibrateActualSize => self.calibrate_actual_size(false),
             UiAction::RotateView(i) => self.rotate_view(i % 4, i >= 4),
-            UiAction::GridPosition(i) => self.grid_plane = (i as usize).min(2),
+            UiAction::GridPosition(i) => {
+                self.grid_plane = (i as usize).min(2);
+                self.grid_flash = Some(f64::INFINITY);
+            }
             UiAction::ToggleGrid => self.settings.show_grid = !self.settings.show_grid,
             UiAction::ToggleAxes => self.settings.show_axes = !self.settings.show_axes,
             UiAction::ToggleEdges => self.view_opts.edges = !self.view_opts.edges,
@@ -788,5 +791,58 @@ mod view_switches {
         assert!(ws.view_opts.hidden_edges);
         assert_eq!(ws.settings, Settings::default());
         assert!(!workspace(ws.settings.clone()).view_opts.hidden_edges);
+    }
+
+    fn frame(ctx: &egui::Context, ws: &mut Workspace, time: f64) -> egui::FullOutput {
+        let screen_rect = Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(1400.0, 900.0)));
+        let mut out = ctx.run_ui(egui::RawInput { screen_rect, time: Some(time), ..Default::default() }, |ui| ws.ui(ui, None));
+        out.textures_delta.clear();
+        out
+    }
+
+    /// Picked after the app sat idle, the grid still shows for its full time, then goes with no switch touched.
+    #[test]
+    fn a_grid_position_shows_for_a_moment() {
+        let off = Settings { show_grid: false, show_axes: false, ..Settings::default() };
+        let mut ws = workspace(off.clone());
+        let ctx = egui::Context::default();
+        frame(&ctx, &mut ws, 10.0);
+        ws.ui_action(UiAction::GridPosition(2));
+        let out = frame(&ctx, &mut ws, 60.0);
+        assert_eq!(ws.grid_plane, 2);
+        assert!(ws.grid_flashing());
+        let again = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert!(again <= std::time::Duration::from_secs_f64(0.45), "draws again by itself: {again:?}");
+        frame(&ctx, &mut ws, 60.4);
+        assert!(ws.grid_flashing());
+        frame(&ctx, &mut ws, 60.46);
+        assert!(!ws.grid_flashing());
+        assert_eq!(ws.settings, off);
+    }
+
+    #[test]
+    fn a_second_pick_starts_the_time_over() {
+        let mut ws = workspace(Settings::default());
+        let ctx = egui::Context::default();
+        ws.ui_action(UiAction::GridPosition(1));
+        frame(&ctx, &mut ws, 10.0);
+        ws.ui_action(UiAction::GridPosition(2));
+        frame(&ctx, &mut ws, 10.3);
+        frame(&ctx, &mut ws, 10.7);
+        assert!(ws.grid_flashing());
+        frame(&ctx, &mut ws, 10.76);
+        assert!(!ws.grid_flashing());
+    }
+
+    #[test]
+    fn switches_that_are_on_stay_on() {
+        let on = Settings { show_grid: true, show_axes: true, ..Settings::default() };
+        let mut ws = workspace(on.clone());
+        let ctx = egui::Context::default();
+        ws.ui_action(UiAction::GridPosition(1));
+        frame(&ctx, &mut ws, 10.0);
+        frame(&ctx, &mut ws, 10.5);
+        assert_eq!((ws.grid_plane, ws.grid_flashing()), (1, false));
+        assert_eq!(ws.settings, on);
     }
 }
