@@ -806,7 +806,10 @@ mod view_switches {
         let off = Settings { show_grid: false, show_axes: false, ..Settings::default() };
         let mut ws = workspace(off.clone());
         let ctx = egui::Context::default();
-        frame(&ctx, &mut ws, 10.0);
+        // Until it has settled: egui asks for its first frames again by itself.
+        for k in 0..120 {
+            frame(&ctx, &mut ws, f64::from(k) / 60.0);
+        }
         ws.ui_action(UiAction::GridPosition(2));
         let out = frame(&ctx, &mut ws, 60.0);
         assert_eq!(ws.grid_plane, 2);
