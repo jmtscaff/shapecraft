@@ -1805,6 +1805,19 @@ mod world_axis_tests {
         assert_eq!(axis(&ws), None, "the axes are switched off");
     }
 
+    /// Looking straight over a sketch on XZ, Y runs along Z on screen: the one that can't be used doesn't hide the other.
+    #[test]
+    fn an_axis_revolve_cannot_use_does_not_hide_one_it_can() {
+        let mut ws = revolving("xz", [5.0, 5.0], [15.0, 15.0]);
+        (ws.camera.target, ws.camera.yaw, ws.camera.pitch) = (DVec3::ZERO, 0.0, 15f64.to_radians());
+        let (z, y) = (ws.to_screen(DVec3::Z * -20.0).unwrap(), ws.to_screen(DVec3::Y * -20.0).unwrap());
+        assert!((z.x - y.x).abs() < 0.1, "one line on screen: {z} {y}");
+        hover(&mut ws, DVec3::Z * -20.0);
+        assert_eq!(ws.hover_axis, Some(2));
+        click(&mut ws, DVec3::Z * -20.0);
+        assert_eq!(axis(&ws), Some(AxisPick::World(2)));
+    }
+
     /// What lights up is what a click takes, and it goes out with the tool or the pointer.
     #[test]
     fn the_axis_under_the_pointer_lights_up() {
@@ -1825,14 +1838,16 @@ mod world_axis_tests {
     #[test]
     fn the_lit_axis_is_drawn_out_from_the_origin() {
         let mut ws = with_block([5.0, 5.0], [15.0, 15.0], ToolKind::RotateAxis);
+        // Close up on a small part, the line still reaches one far from the origin.
+        ws.camera.distance = 54.0;
         let before = ws.overlays().len();
-        hover(&mut ws, DVec3::Z * -20.0);
+        hover(&mut ws, DVec3::Z * -5.0);
         let lit: Vec<(DVec3, DVec3)> = ws.overlays()[before..]
             .iter()
             .filter_map(|o| if let shapecraft_render::Overlay::Line { a, b, .. } = o { Some((*a, *b)) } else { None })
             .collect();
         assert_eq!(lit.len(), 2, "{lit:?}");
-        assert!(lit.iter().all(|(a, b)| *a == DVec3::ZERO && b.z.abs() > 100.0), "{lit:?}");
+        assert!(lit.iter().all(|(a, b)| *a == DVec3::ZERO && b.z.abs() > 1000.0), "{lit:?}");
         assert!(lit[0].1.z * lit[1].1.z < 0.0, "both ways: {lit:?}");
     }
 

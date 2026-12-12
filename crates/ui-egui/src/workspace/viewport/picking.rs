@@ -158,12 +158,17 @@ impl Workspace {
 
     /// The origin axis whose line runs within a few pixels of the cursor (0 X, 1 Y, 2 Z; either side of the origin).
     pub(in crate::workspace) fn world_axis_under(&self, cursor: Pos2) -> Option<usize> {
+        self.world_axis_among(cursor, |_| true)
+    }
+
+    /// The same among the `usable` ones: an axis the tool can't take doesn't hide another along it on screen.
+    fn world_axis_among(&self, cursor: Pos2, usable: impl Fn(usize) -> bool) -> Option<usize> {
         if !self.view_opts.axes {
             return None;
         }
         let (o, d) = self.camera.ray(self.local(cursor), self.size());
         let mut best: Option<(f32, usize)> = None;
-        for (i, a) in AXES.iter().enumerate() {
+        for (i, a) in AXES.iter().enumerate().filter(|(i, _)| usable(*i)) {
             // The axis point nearest the ray under the cursor.
             let b = a.dot(d);
             let den = 1.0 - b * b;
@@ -189,10 +194,10 @@ impl Workspace {
             Tool::RotateAxis(t) if t.about.is_none() && !t.items.is_empty() => None,
             _ => return None,
         };
-        let usable = |i: &usize| !matches!(&self.tool, Tool::Revolve(t) if !t.spins_around(&self.session, *i));
+        let usable = |i| !matches!(&self.tool, Tool::Revolve(t) if !t.spins_around(&self.session, i));
         self.pick_at(cursor)
             .and_then(|(p, _)| AxisPick::from_click(&self.session, p, sketch))
-            .or_else(|| self.world_axis_under(cursor).filter(usable).map(AxisPick::World))
+            .or_else(|| self.world_axis_among(cursor, usable).map(AxisPick::World))
     }
 
     /// Sketch Mirror across an origin axis under the cursor: the plane through it that stands square to the picked
