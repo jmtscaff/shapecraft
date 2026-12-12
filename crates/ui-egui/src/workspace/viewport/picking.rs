@@ -7,7 +7,7 @@ use shapecraft_doc::{ItemId, Pick, SketchEntity, SketchPlane};
 use shapecraft_render::{PickContext, PlaneTile, pick};
 
 use crate::workspace::Workspace;
-use crate::workspace::tools::{AXES, Tool};
+use crate::workspace::tools::{AXES, AxisPick, Tool};
 
 impl Workspace {
     /// Two picked lines of the open sketch that meet at a corner, in the order picked (s15-006).
@@ -178,6 +178,15 @@ impl Workspace {
             }
         }
         best.map(|(_, i)| i)
+    }
+
+    /// The axis a click at `cursor` gives the running tool, if it takes one: what it picks on the model or in its sketch,
+    /// else the world axis there.
+    pub(super) fn axis_under(&self, cursor: Pos2) -> Option<AxisPick> {
+        let Tool::Revolve(t) = &self.tool else { return None };
+        self.pick_at(cursor)
+            .and_then(|(p, _)| AxisPick::from_click(&self.session, p, t.sketch()))
+            .or_else(|| self.world_axis_under(cursor).filter(|i| t.spins_around(&self.session, *i)).map(AxisPick::World))
     }
 
     /// Sketch Mirror across an origin axis under the cursor: the plane through it that stands square to the picked

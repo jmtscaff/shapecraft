@@ -1292,10 +1292,8 @@ impl Workspace {
                 }
             }
             Tool::Revolve(mut t) => {
-                // A line of the same sketch, or a straight or round edge, becomes the axis.
-                if let Some((p, _)) = self.pick_at(c)
-                    && let Some(a) = crate::workspace::tools::AxisPick::from_click(&self.session, p, t.sketch())
-                {
+                // A line of the same sketch, a straight or round edge, or a world axis becomes the axis.
+                if let Some(a) = self.axis_under(c) {
                     t.axis = Some(a);
                     self.tool = Tool::Revolve(t);
                     self.preview = None;
@@ -1702,4 +1700,127 @@ fn round_face_at(s: &shapecraft_engine::Session, body: shapecraft_doc::ItemId, a
         }
     }
     best.map(|(f, _)| f)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod world_axis_tests {
+    use std::sync::Arc;
+
+    use glam::DVec3;
+    use serde_json::{Value, json};
+    use shapecraft_doc::Pick;
+
+    use crate::workspace::tools::{AXES, AxisPick, Tool};
+    use crate::workspace::{ToolKind, Workspace};
+
+    /// A new workspace with these commands run, the open sketch left, drawn once so model points have a place on screen.
+    fn ready(setup: &[(&str, Value)]) -> Workspace {
+        let session = shapecraft_engine::Session::new(Arc::new(shapecraft_kernel_occt::OcctKernel::new()), "World axes");
+        let mut ws = Workspace::new(session, crate::settings::Settings::default());
+        for (id, params) in setup {
+            ws.session.execute(id, params).unwrap();
+        }
+        ws.session.active_sketch = None;
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1400.0, 900.0));
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let mut out = egui::Context::default().run_ui(input, |ui| ws.ui(ui, None));
+        out.textures_delta.clear();
+        ws
+    }
+
+    fn click(ws: &mut Workspace, p: DVec3) {
+        ws.click_at(ws.to_screen(p).unwrap(), false);
+    }
+
+    fn hover(ws: &mut Workspace, p: DVec3) {
+        ws.cursor = ws.to_screen(p);
+        assert!(ws.cursor.is_some());
+        ws.update_hover();
+    }
+
+    /// Revolve started on a rectangle in this plane.
+    fn revolving(plane: &str, corner: [f64; 2], opposite: [f64; 2]) -> Workspace {
+        let mut ws = ready(&[("sketch", json!({ "plane": plane })), ("rectangle", json!({ "corner": corner, "opposite": opposite }))]);
+        ws.session.selection = vec![Pick::Region { sketch: ws.session.doc.sketches[0].id, region: 0 }];
+        ws.start_tool(ToolKind::Revolve);
+        assert!(matches!(ws.tool, Tool::Revolve(_)), "{:?}", ws.tool);
+        ws
+    }
+
+    fn axis(ws: &Workspace) -> Option<AxisPick> {
+        let Tool::Revolve(t) = &ws.tool else { panic!("{:?}", ws.tool) };
+        t.axis
+    }
+
+    /// A block on XY, 10 high, picked, and this tool started.
+    fn with_block(corner: [f64; 2], opposite: [f64; 2], tool: ToolKind) -> Workspace {
+        let mut ws = ready(&[
+            ("sketch", json!({ "plane": "xy" })),
+            ("rectangle", json!({ "corner": corner, "opposite": opposite })),
+            ("extrude", json!({ "sketch": 1, "region": 0, "distance": 10 })),
+        ]);
+        ws.session.selection = vec![Pick::Body { body: ws.session.doc.bodies[0].id }];
+        ws.start_tool(tool);
+        ws
+    }
+
+    /// A click on a world axis spins the profile around it, on either side of the origin; another click swaps it.
+    #[test]
+    fn revolve_spins_around_a_clicked_world_axis() {
+        for (plane, i) in [("xy", 0), ("xy", 1), ("xz", 2)] {
+            let mut ws = revolving(plane, [5.0, 5.0], [15.0, 15.0]);
+            click(&mut ws, AXES[i] * -20.0);
+            assert_eq!(axis(&ws), Some(AxisPick::World(i)), "{plane}");
+            ws.commit_tool();
+            let v = ws.session.kernel.mass_props(&ws.session.doc.bodies[0].shape).unwrap().volume;
+            assert!((v - std::f64::consts::PI * 2000.0).abs() < 1.0, "{plane} {i}: {v}");
+        }
+        let mut ws = revolving("xy", [5.0, 5.0], [15.0, 15.0]);
+        click(&mut ws, DVec3::X * -20.0);
+        click(&mut ws, DVec3::Y * -20.0);
+        assert_eq!(axis(&ws), Some(AxisPick::World(1)));
+    }
+
+    /// A line of the profile's sketch lying on a world axis is the one picked.
+    #[test]
+    fn a_sketch_line_wins_over_the_world_axis_under_it() {
+        let mut ws = revolving("xy", [0.0, 0.0], [10.0, 10.0]);
+        click(&mut ws, DVec3::X * 5.0);
+        assert!(matches!(axis(&ws), Some(AxisPick::Line(_))), "{:?}", axis(&ws));
+    }
+
+    /// Square to the profile there is no solid to make; switched off, there is no axis to click.
+    #[test]
+    fn revolve_leaves_axes_it_cannot_use() {
+        let mut ws = revolving("xy", [5.0, 5.0], [15.0, 15.0]);
+        click(&mut ws, DVec3::Z * -20.0);
+        assert_eq!(axis(&ws), None, "Z is square to XY");
+        ws.view_opts.axes = false;
+        click(&mut ws, DVec3::X * -20.0);
+        assert_eq!(axis(&ws), None, "the axes are switched off");
+    }
+
+    /// What lights up is what a click takes, and it goes out with the tool or the pointer.
+    #[test]
+    fn the_axis_under_the_pointer_lights_up() {
+        let mut ws = revolving("xy", [5.0, 5.0], [15.0, 15.0]);
+        hover(&mut ws, DVec3::X * -20.0);
+        assert_eq!((ws.hover_axis, ws.hover), (Some(0), None));
+        ws.cursor = None;
+        ws.update_hover();
+        assert_eq!(ws.hover_axis, None);
+        hover(&mut ws, DVec3::X * -20.0);
+        ws.tool = Tool::Idle;
+        ws.update_hover();
+        assert_eq!(ws.hover_axis, None);
+    }
+
+    /// The reference doesn't take world axes in Circular Pattern.
+    #[test]
+    fn circular_pattern_still_ignores_world_axes() {
+        let mut ws = with_block([5.0, 5.0], [15.0, 15.0], ToolKind::CircularPattern);
+        click(&mut ws, DVec3::Z * -20.0);
+        assert!(matches!(&ws.tool, Tool::CircularPattern(t) if t.about.is_none()), "{:?}", ws.tool);
+    }
 }

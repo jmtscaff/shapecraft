@@ -1166,11 +1166,13 @@ pub struct RevolveTool {
     pub height_typed: bool,
 }
 
-/// An axis chosen by clicking: a line of the profile's sketch, or a body's straight/round edge or round face.
+/// An axis chosen by clicking: a line of the profile's sketch, a body's straight/round edge or round face, or a world axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AxisPick {
     Line(u32),
     Topo(Pick),
+    /// A world axis, by its place in [`AXES`].
+    World(usize),
 }
 
 impl AxisPick {
@@ -1207,6 +1209,7 @@ impl AxisPick {
             AxisPick::Topo(Pick::Face { body, face }) => json!({ "body": body.0, "face": face }),
             AxisPick::Topo(Pick::Axis { axis }) => json!({ "axis": axis.0 }),
             AxisPick::Topo(_) => serde_json::Value::Null,
+            AxisPick::World(i) => json!({ "origin": [0, 0, 0], "dir": AXES[i].to_array() }),
         }
     }
 }
@@ -1347,7 +1350,7 @@ impl CircularPatternTool {
         }
         match AxisPick::from_click(s, p, None)? {
             AxisPick::Topo(p) => Some(CircularAxis::Topo(p)),
-            AxisPick::Line(_) => None,
+            AxisPick::Line(_) | AxisPick::World(_) => None,
         }
     }
 

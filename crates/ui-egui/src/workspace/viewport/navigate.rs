@@ -4,7 +4,7 @@ use egui::Ui;
 use shapecraft_doc::Pick;
 
 use crate::workspace::Workspace;
-use crate::workspace::tools::Tool;
+use crate::workspace::tools::{AxisPick, Tool};
 
 impl Workspace {
     pub(super) fn navigate(&mut self, ui: &Ui, resp: &egui::Response) {
@@ -167,6 +167,7 @@ impl Workspace {
     }
 
     pub(super) fn update_hover(&mut self) {
+        self.hover_axis = None;
         let Some(c) = self.cursor.filter(|_| self.anim.is_none()) else {
             self.hover = None;
             return;
@@ -231,7 +232,13 @@ impl Workspace {
                 self.hover = None;
             }
             t if t.is_sketch_tool() => self.hover = None,
-            _ => self.hover = self.pick_at(c).map(|(p, _)| p),
+            _ => {
+                if let Some(AxisPick::World(i)) = self.axis_under(c) {
+                    self.hover_axis = Some(i);
+                }
+                // What lies behind the axis doesn't light up with it.
+                self.hover = if self.hover_axis.is_none() { self.pick_at(c).map(|(p, _)| p) } else { None };
+            }
         }
     }
 }
