@@ -1399,9 +1399,9 @@ fn step_key(before: u64, step: &HistoryStep) -> u64 {
     h.finish()
 }
 
-/// Whether a saved step came out of a replay as the same one: it failed in both or in neither, and its commands are the same
-/// but for rounding, as a replay records picks and projected curves again. Where picks come from doesn't count, as in
-/// [`step_key`], nor does the plane a replay gives a sketch saved without it.
+/// Whether a saved step came out of a replay as the same one: it failed, or ran without something it used, in both or in
+/// neither, and its commands are the same but for rounding, as a replay records picks and projected curves again. Where
+/// picks come from doesn't count, as in [`step_key`], nor does the plane a replay gives a sketch saved without it.
 fn same_step(saved: &HistoryStep, ran: &HistoryStep) -> bool {
     let same_entry = |saved: &LogEntry, ran: &LogEntry| {
         let [saved, mut ran] =
@@ -1415,6 +1415,7 @@ fn same_step(saved: &HistoryStep, ran: &HistoryStep) -> bool {
         matches!((serde_json::to_value(saved), serde_json::to_value(ran)), (Ok(a), Ok(b)) if same_value(&a, &b))
     };
     saved.error.is_some() == ran.error.is_some()
+        && saved.missing.is_some() == ran.missing.is_some()
         && saved.entries.len() == ran.entries.len()
         && saved.entries.iter().zip(&ran.entries).all(|(a, b)| same_entry(a, b))
 }

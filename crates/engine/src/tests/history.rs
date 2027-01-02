@@ -2336,6 +2336,34 @@ fn a_step_that_fails_as_saved_keeps_the_models_after_it() {
     assert!(opened.step_result(2).is_some());
 }
 
+/// Gives the fillet of [`filleted_box_and_another`] a second edge that isn't on the box.
+fn add_a_lost_edge(h: &mut [shapecraft_doc::HistoryStep]) {
+    let fillet = &mut h[1].entries[0];
+    let mut lost = fillet.refs[0].clone();
+    (lost.index, lost.center, lost.rel, lost.size, lost.origin) = (99, [500.0; 3], [9.0; 3], 777.0, None);
+    fillet.refs.push(lost);
+    fillet.params["edges"] = json!([0, 99]);
+}
+
+#[test]
+fn a_step_that_newly_runs_without_an_edge_keeps_only_the_models_before_it() {
+    let s = filleted_box_and_another();
+    let (opened, _) = opened_with_models(&s, |h| add_a_lost_edge(h));
+    assert!(opened.step_result(0).is_some());
+    assert!(opened.step_result(1).is_none());
+    assert!(opened.step_result(2).is_none());
+}
+
+#[test]
+fn a_step_that_runs_without_an_edge_as_saved_keeps_the_models_after_it() {
+    let s = filleted_box_and_another();
+    let (opened, _) = opened_with_models(&s, |h| {
+        add_a_lost_edge(h);
+        h[1].missing = Some(crate::refs::GONE.into());
+    });
+    assert!(opened.step_result(2).is_some());
+}
+
 #[test]
 fn keeping_rebuilt_models_leaves_the_history_alone() {
     let s = filleted_box_and_another();
