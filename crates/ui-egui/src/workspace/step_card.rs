@@ -12900,8 +12900,8 @@ pub(in crate::workspace) mod background_tests {
         assert!(ws.waiting_step().is_none_or(|(_, since)| since > first), "a new wait");
     }
 
-    /// A sketch on a face saved without its plane, then an extrude, a fillet and a chamfer, just opened: the models made
-    /// don't fit the history as saved.
+    /// A sketch on a face, an extrude, a fillet and a chamfer, just opened. The extrude is marked as failed but works
+    /// when it's made again: the models made don't fit the history as saved.
     fn unfitting_opened() -> Opened {
         let mut s = session();
         s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 10})).unwrap();
@@ -12920,15 +12920,13 @@ pub(in crate::workspace) mod background_tests {
         s.execute("chamfer", &json!({"body": block, "distance": 1, "edges": [0]})).unwrap();
         s.selection.clear();
         just_opened(s, |doc| {
-            let e = doc.history[1].entries.first_mut().unwrap();
-            assert!(e.command == "sketch" && e.params.get("body").is_some());
-            e.params.as_object_mut().unwrap().remove("at");
+            doc.history[2].error = Some("it doesn't fit".into());
         })
     }
 
     /// Models that don't fit the history as saved still hand over the one before the step, by its place, once.
     #[test]
-    fn a_step_after_a_sketch_saved_without_its_plane_gets_its_handles() {
+    fn a_step_after_one_that_no_longer_fails_gets_its_handles() {
         let mut ws = unfitting_opened();
         let step = last_step(&ws);
         ws.open_history_step(step);

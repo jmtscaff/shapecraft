@@ -2260,3 +2260,171 @@ fn a_kept_model_is_the_one_a_rebuild_up_to_the_step_makes() {
     assert!(models.before(0).is_none());
     assert!(models.before(s.doc.history.len() + 1).is_none());
 }
+
+/// A box with a filleted edge and a second box: three steps, the fillet's with a recorded edge.
+fn filleted_box_and_another() -> Session {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 10})).unwrap();
+    s.execute("fillet", &json!({"body": s.doc.bodies[0].id.0, "edges": [0], "radius": 2})).unwrap();
+    s.execute("primitive", &json!({"kind": "box", "at": [40, 0, 0], "length": 5, "width": 5, "height": 5})).unwrap();
+    assert_eq!(s.doc.history.len(), 3);
+    assert_eq!(s.doc.history[1].entries[0].refs.len(), 1, "the fillet's edge is recorded");
+    s
+}
+
+/// `s` opened again after `change` to its saved history, with the models made again, and whether they were kept.
+fn opened_with_models(s: &Session, change: impl FnOnce(&mut Vec<shapecraft_doc::HistoryStep>)) -> (Session, bool) {
+    let mut doc = s.doc.clone();
+    change(&mut doc.history);
+    let mut opened = Session::with_document(s.kernel.clone(), doc, None);
+    let kept = opened.models_rebuilt().expect("replays");
+    let took = opened.keep_models(kept);
+    (opened, took)
+}
+
+#[test]
+fn a_pick_recorded_a_hair_off_keeps_the_models_after_it() {
+    let s = filleted_box_and_another();
+    let (opened, _) = opened_with_models(&s, |h| {
+        h[1].entries[0].refs[0].center[0] += 1e-12;
+    });
+    assert!(opened.step_result(1).is_some());
+    assert!(opened.step_result(2).is_some());
+}
+
+#[test]
+fn a_pick_on_another_edge_keeps_only_the_models_before_it() {
+    let s = filleted_box_and_another();
+    let (opened, _) = opened_with_models(&s, |h| {
+        h[1].entries[0].refs[0].index = 5;
+        h[1].entries[0].params["edges"] = json!([5]);
+    });
+    assert!(opened.step_result(0).is_some());
+    assert!(opened.step_result(1).is_none());
+    assert!(opened.step_result(2).is_none());
+}
+
+#[test]
+fn a_step_that_newly_fails_keeps_only_the_models_before_it() {
+    let s = filleted_box_and_another();
+    let (opened, _) = opened_with_models(&s, |h| {
+        h[1].entries[0].params["radius"] = json!(500);
+    });
+    assert!(opened.step_result(0).is_some());
+    assert!(opened.step_result(1).is_none());
+    assert!(opened.step_result(2).is_none());
+}
+
+#[test]
+fn a_step_that_no_longer_fails_keeps_only_the_models_before_it() {
+    let s = filleted_box_and_another();
+    let (opened, _) = opened_with_models(&s, |h| {
+        h[1].error = Some("it doesn't fit".into());
+    });
+    assert!(opened.step_result(0).is_some());
+    assert!(opened.step_result(1).is_none());
+}
+
+#[test]
+fn a_step_that_fails_as_saved_keeps_the_models_after_it() {
+    let s = filleted_box_and_another();
+    let (opened, _) = opened_with_models(&s, |h| {
+        h[1].entries[0].params["radius"] = json!(500);
+        h[1].entries[0].refs[0].center[0] += 1e-12;
+        h[1].error = Some("it doesn't fit".into());
+    });
+    assert!(opened.step_result(2).is_some());
+}
+
+#[test]
+fn keeping_rebuilt_models_leaves_the_history_alone() {
+    let s = filleted_box_and_another();
+    let mut saved = None;
+    let (opened, took) = opened_with_models(&s, |h| {
+        h[1].entries[0].refs[0].center[0] += 1e-12;
+        saved = Some(serde_json::to_value(&*h).unwrap());
+    });
+    assert!(took);
+    assert_eq!(Some(serde_json::to_value(&opened.doc.history).unwrap()), saved);
+}
+
+#[test]
+fn an_older_sketch_on_a_face_keeps_the_models_after_it() {
+    let mut s = session();
+    s.execute("primitive", &json!({"kind": "box", "at": [0, 0, 0], "length": 20, "width": 20, "height": 10})).unwrap();
+    let top = top_face(&mut s);
+    s.execute("sketch", &json!({"body": s.doc.bodies[0].id.0, "face": top})).unwrap();
+    s.execute("circle", &json!({"center": [0, 0], "radius": 3})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("primitive", &json!({"kind": "box", "at": [40, 0, 0], "length": 5, "width": 5, "height": 5})).unwrap();
+    let last = s.doc.history.len() - 1;
+    let (opened, _) = opened_with_models(&s, |h| {
+        let at = h[1].entries[0].params.as_object_mut().unwrap().remove("at");
+        assert!(at.is_some(), "a new sketch on a face keeps its plane");
+    });
+    assert!(opened.step_result(last).is_some());
+}
+
+#[test]
+fn an_edit_after_reopening_starts_from_the_rebuilt_models() {
+    let s = filleted_box_and_another();
+    let (mut opened, _) = opened_with_models(&s, |h| h[1].entries[0].refs[0].center[0] += 1e-12);
+    let _ = crate::replay_steps_run();
+    opened.execute("edit_step", &json!({"step": 2, "params": {"height": 8}})).unwrap();
+    assert_eq!(crate::replay_steps_run(), 1, "only the edited step runs");
+}
+
+#[test]
+fn the_model_before_a_step_is_kept_when_a_pick_is_a_hair_off() {
+    let s = filleted_box_and_another();
+    let mut doc = s.doc.clone();
+    doc.history[1].entries[0].refs[0].center[0] += 1e-12;
+    let mut opened = Session::with_document(s.kernel.clone(), doc, None);
+    let (_, kept) = opened.before_rebuilt(2).expect("replays");
+    assert!(opened.keep_models(kept));
+    assert!(opened.model_before(2).is_some());
+}
+
+/// An older project whose last step was edited: its steps are numbered, its earlier picks have no origin.
+#[test]
+fn picks_saved_without_an_origin_keep_the_models_after_them() {
+    let s = filleted_box_and_another();
+    let (mut old, kept) = opened_with_models(&s, |h| {
+        for step in h.iter_mut() {
+            step.number = None;
+            for r in step.entries.iter_mut().flat_map(|e| &mut e.refs) {
+                (r.origin, r.twins) = (None, None);
+            }
+        }
+    });
+    assert!(kept);
+    old.execute("edit_step", &json!({"step": 2, "params": {"height": 8}})).unwrap();
+    let fillet = &old.doc.history[1];
+    assert!(fillet.number.is_some() && fillet.entries[0].refs[0].origin.is_none());
+    let (opened, _) = opened_with_models(&old, |_| {});
+    assert!(opened.step_result(2).is_some());
+}
+
+#[test]
+fn models_past_a_difference_are_still_found_by_their_place() {
+    let s = filleted_box_and_another();
+    let mut doc = s.doc.clone();
+    doc.history[1].entries[0].params["radius"] = json!(500);
+    let opened = Session::with_document(s.kernel.clone(), doc, None);
+    let kept = opened.models_rebuilt().expect("replays");
+    assert!(kept.before(1).is_some());
+    assert!(kept.before(2).is_some());
+}
+
+#[test]
+fn values_are_the_same_but_for_rounding() {
+    let same = |a, b| crate::history::same_value(&a, &b);
+    assert!(same(json!({"c": [1.0, -5.796363393890403e-10]}), json!({"c": [1.0, -5.796359721222129e-10]})));
+    assert!(same(json!(5e6), json!(5e6 + 1.0)), "relative above 1");
+    assert!(!same(json!(1.0), json!(1.00001)));
+    assert!(!same(json!(3), json!(4)));
+    assert!(!same(json!(3_000_000), json!(3_000_001)), "whole numbers are exact");
+    assert!(!same(json!([1.0]), json!([1.0, 1.0])));
+    assert!(!same(json!({"a": 1.0}), json!({"b": 1.0})));
+    assert!(!same(json!("10 mm"), json!("11 mm")));
+}

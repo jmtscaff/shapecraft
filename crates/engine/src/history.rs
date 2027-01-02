@@ -1244,9 +1244,9 @@ const LINEAR: &str = "pattern";
 pub struct KeptModels(pub(crate) std::sync::Arc<Vec<Replayed>>);
 
 impl KeptModels {
-    /// The model just before the step at `index` of the history these were made for, by its place alone: a replay can
-    /// change a step (a sketch saved without its plane gets it), and then [`Session::model_before`] doesn't find it. The
-    /// caller sees to it that the history is still that one. `None` for the first step and past the models kept.
+    /// The model just before the step at `index` of the history these were made for, by its place alone: a step can
+    /// come out of a replay different (one saved as failed works now), and then [`Session::model_before`] doesn't find
+    /// it. The caller sees to it that the history is still that one. `None` for the first step and past the models kept.
     pub fn before(&self, index: usize) -> Option<&shapecraft_doc::Document> {
         self.0.get(index.checked_sub(1)?).map(|r| &r.doc)
     }
@@ -1397,6 +1397,39 @@ fn step_key(before: u64, step: &HistoryStep) -> u64 {
     step.suppressed.hash(&mut h);
     (step.first_id, step.first_counters).hash(&mut h);
     h.finish()
+}
+
+/// Whether a saved step came out of a replay as the same one: it failed in both or in neither, and its commands are the same
+/// but for rounding, as a replay records picks and projected curves again. Where picks come from doesn't count, as in
+/// [`step_key`], nor does the plane a replay gives a sketch saved without it.
+fn same_step(saved: &HistoryStep, ran: &HistoryStep) -> bool {
+    let same_entry = |saved: &LogEntry, ran: &LogEntry| {
+        let [saved, mut ran] =
+            [saved, ran].map(|e| LogEntry { refs: e.refs.iter().map(crate::refs::without_origin).collect(), ..e.clone() });
+        if saved.command == "sketch"
+            && saved.params.get("at").is_none()
+            && let Some(params) = ran.params.as_object_mut()
+        {
+            params.remove("at");
+        }
+        matches!((serde_json::to_value(saved), serde_json::to_value(ran)), (Ok(a), Ok(b)) if same_value(&a, &b))
+    };
+    saved.error.is_some() == ran.error.is_some()
+        && saved.entries.len() == ran.entries.len()
+        && saved.entries.iter().zip(&ran.entries).all(|(a, b)| same_entry(a, b))
+}
+
+/// Whether two values are the same but for the rounding of decimal numbers: a replay works positions out again, and the
+/// last digits can differ. Whole numbers (ids, counts, face numbers) have to be equal.
+pub(crate) fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) if x.is_f64() || y.is_f64() => {
+            matches!((x.as_f64(), y.as_f64()), (Some(x), Some(y)) if (x - y).abs() <= 1e-6 * x.abs().max(y.abs()).max(1.0))
+        }
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b)),
+        (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(k, a)| b.get(k).is_some_and(|b| same_value(a, b))),
+        _ => a == b,
+    }
 }
 
 /// Decals, the Visualization settings and print poses aren't history steps: they move to the rebuilt document, decals only while
@@ -1714,7 +1747,8 @@ impl Session {
         }
         let mut fork = self.fork();
         fork.replay(self.doc.history[..index].to_vec()).ok()?;
-        Some((fork.doc, KeptModels(fork.replayed)))
+        let kept = self.models_as_saved(&fork);
+        Some((fork.doc, kept))
     }
 
     /// The models kept after each step, made again in a fork: a project just opened keeps none. Slow on a long
@@ -1726,7 +1760,23 @@ impl Session {
         }
         let mut fork = self.fork();
         fork.replay(self.doc.history.clone()).ok()?;
-        Some(KeptModels(fork.replayed))
+        Some(self.models_as_saved(&fork))
+    }
+
+    /// The models `fork` made by replaying this history's steps, keyed on the steps as they're saved here: a replay records
+    /// picks again, a rounding error away, and its own keys wouldn't match then. From the first step that really came
+    /// out different on they match no step, and are only found by their place ([`KeptModels::before`]).
+    fn models_as_saved(&self, fork: &Session) -> KeptModels {
+        let mut key = replay_root(&self.doc);
+        let mut same = true;
+        let steps = self.doc.history.iter().zip(&fork.doc.history);
+        let models = steps.zip(fork.replayed.iter()).map(|((saved, ran), model)| {
+            key = step_key(key, saved);
+            same = same && same_step(saved, ran);
+            // (Not the replay's own key: a step that only fails there can have the saved one's.)
+            Replayed { key: if same { key } else { !key }, ..model.clone() }
+        });
+        KeptModels(std::sync::Arc::new(models.collect()))
     }
 
     /// Keeps models made by [`Session::models_rebuilt`] or [`Session::before_rebuilt`] when more of them, from the

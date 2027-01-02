@@ -1049,11 +1049,14 @@ mod tests {
         drop(slot);
     }
 
-    /// A sketch on a face saved without its plane: no models fit the history. The bodies the hovered step touched are
-    /// tinted when they are found, with the pointer at rest and only the frames the window asks for.
+    /// A box marked as failed that works when it's made again: no later models fit the history. The bodies the hovered
+    /// step touched are tinted when they are found, with the pointer at rest and only the frames the window asks for.
     #[test]
     fn the_touched_bodies_show_with_the_pointer_at_rest() {
         let (mut ws, body, top) = block();
+        ws.session.active_sketch = None;
+        // (Nothing else uses it: the search for touched bodies skips failed steps.)
+        ws.session.execute("primitive", &json!({"kind": "box", "at": [60, 0, 0]})).unwrap();
         ws.session.execute("sketch", &json!({"body": body, "face": top})).unwrap();
         ws.session.execute("rectangle", &json!({"corner": [-4, -4], "opposite": [4, 4]})).unwrap();
         let sketch = ws.session.active_sketch.unwrap().0;
@@ -1061,7 +1064,7 @@ mod tests {
         ws.session.active_sketch = None;
         ws.session.selection.clear();
         let mut ws = just_opened(ws.session, |doc| {
-            doc.history[2].entries[0].params.as_object_mut().unwrap().remove("at").unwrap();
+            doc.history[2].error = Some("it doesn't fit".into());
         });
         let step = last_step(&ws);
         let mut w = Window::default();
