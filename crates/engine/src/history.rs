@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
 use serde_json::{Map, Value};
-use shapecraft_doc::{Body, HistoryStep, ItemId, LogEntry, Pick};
+use shapecraft_doc::{AreaRef, Body, HistoryStep, ItemId, LogEntry, Pick};
 
 use crate::origins::{self, Live, Origins};
 use crate::refs::Gone;
@@ -1401,11 +1401,15 @@ fn step_key(before: u64, step: &HistoryStep) -> u64 {
 
 /// Whether a saved step came out of a replay as the same one: it failed, or ran without something it used, in both or in
 /// neither, and its commands are the same but for rounding, as a replay records picks and projected curves again. Where
-/// picks come from doesn't count, as in [`step_key`], nor does the plane a replay gives a sketch saved without it.
+/// picks come from doesn't count, as in [`step_key`], nor does the plane a replay gives a sketch saved without it, nor the
+/// point inside an area: of two triangles as large, a rounding error decides which one it is in.
 fn same_step(saved: &HistoryStep, ran: &HistoryStep) -> bool {
     let same_entry = |saved: &LogEntry, ran: &LogEntry| {
-        let [saved, mut ran] =
-            [saved, ran].map(|e| LogEntry { refs: e.refs.iter().map(crate::refs::without_origin).collect(), ..e.clone() });
+        let [saved, mut ran] = [saved, ran].map(|e| LogEntry {
+            refs: e.refs.iter().map(crate::refs::without_origin).collect(),
+            areas: e.areas.iter().map(|a| AreaRef { inside: [0.0; 2], ..a.clone() }).collect(),
+            ..e.clone()
+        });
         if saved.command == "sketch"
             && saved.params.get("at").is_none()
             && let Some(params) = ran.params.as_object_mut()

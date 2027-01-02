@@ -2456,3 +2456,32 @@ fn values_are_the_same_but_for_rounding() {
     assert!(!same(json!({"a": 1.0}), json!({"b": 1.0})));
     assert!(!same(json!("10 mm"), json!("11 mm")));
 }
+
+/// A circle extruded and a box after it. Returns the extrude's place in the history too.
+fn extruded_circle_and_a_box() -> (Session, usize) {
+    let mut s = session();
+    s.execute("sketch", &json!({"plane": "xy"})).unwrap();
+    s.execute("circle", &json!({"center": [0, 0], "radius": 3})).unwrap();
+    s.execute("exit_sketching", &json!({})).unwrap();
+    s.execute("extrude", &json!({"sketch": s.doc.sketches[0].id.0, "region": 0, "distance": 5})).unwrap();
+    s.execute("primitive", &json!({"kind": "box", "at": [40, 0, 0], "length": 5, "width": 5, "height": 5})).unwrap();
+    let extrude = s.doc.history.len() - 2;
+    assert_eq!(s.doc.history[extrude].entries[0].areas.len(), 1, "the extrude's area is recorded");
+    (s, extrude)
+}
+
+#[test]
+fn an_area_recorded_by_another_point_inside_it_keeps_the_models_after_it() {
+    let (s, extrude) = extruded_circle_and_a_box();
+    let (opened, _) = opened_with_models(&s, |h| h[extrude].entries[0].areas[0].inside = [0.5, -0.5]);
+    assert!(opened.step_result(extrude).is_some());
+    assert!(opened.step_result(extrude + 1).is_some());
+}
+
+#[test]
+fn an_area_of_another_size_keeps_only_the_models_before_it() {
+    let (s, extrude) = extruded_circle_and_a_box();
+    let (opened, _) = opened_with_models(&s, |h| h[extrude].entries[0].areas[0].area *= 2.0);
+    assert!(opened.step_result(extrude - 1).is_some());
+    assert!(opened.step_result(extrude).is_none());
+}
